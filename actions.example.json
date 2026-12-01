@@ -1,0 +1,6 @@
+[
+  {
+    "label": "Open the first dialog",
+    "code": "document.querySelector('[data-open]')?.click()"
+  }
+]

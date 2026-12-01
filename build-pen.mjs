@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Rebuild the live 口语通 H5 as editable Pencil layers (.pen).
- * Layers come from visible DOM boxes, computed paint, and text — not a full-page screenshot.
+ * Capture a live web page as editable Pencil layers (.pen).
+ * Layers come from visible boxes, computed paint, and text, not a full-page screenshot.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,54 +9,46 @@ import crypto from 'node:crypto';
 import { chromium } from 'playwright';
 
 const argv = process.argv.slice(2);
-if (argv.includes('--help') || argv.includes('-h')) {
-  console.log(`kouyutong-h5-to-pencil
+function get(name, fallback) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; }
 
-Turn the live 口语通 H5 into an editable Pencil .pen file.
-把口语通线上 H5 转成可编辑的 Pencil .pen 文件。
+if (argv.includes('--help') || argv.includes('-h') || !get('--url')) {
+  console.log(`h5-to-pencil
+
+Read a live page and write an editable Pencil .pen file.
+打开一个网页，写成可编辑的 Pencil .pen 文件。
 
 Usage:
-  ./run.sh                  Full capture (logged-out, logged-in, admin)
-  ./run.sh --primary        Main tabs only: home, study, photo, friends, profile, plans, chat, settings
-  ./run.sh --limit 4        Stop after 4 new screens
-  ./run.sh --append         Add screens to the existing --out file
-  ./run.sh --url <href> --out <file.pen>
+  ./run.sh --url https://example.com
+  ./run.sh --url https://example.com --root "#app" --viewport 390x844
+  ./run.sh --url https://example.com --limit 4
+  ./run.sh --url https://example.com --actions ./actions.json --append
 
 Options:
-  --url       Page to open. Default: https://kouyutong.shellingfordhams.workers.dev/
-  --out       Output .pen. Default: ./artifacts/pencil/kouyutong-full-site.pen
-  --limit N   Max screens this run (0 = no limit)
-  --primary   Only the named primary pages
-  --append    Keep screens already in --out and add this run below them
-  PEN_ONLY    When set with --primary, capture just that Chinese label
+  --url         Page to open. Required.
+  --out         Output .pen. Default: artifacts/pencil/site.pen
+  --root        CSS selector of the frame to capture. Default: body
+  --viewport    WidthxHeight. Default: 1280x800
+  --limit N     Max screens (0 = no limit). Default: 30
+  --max-depth N How many clicks deep to follow. Default: 3
+  --actions     JSON file of extra steps: [{ "code": "...", "label": "..." }]
+  --append      Add this run under screens already in --out
 
-The .pen file is native Pencil JSON (editable frames and text). Icon pixels are
-written next to it in ./assets and referenced as image fills. Open the file in
-the Pencil app. This command does not need pen login.
+The tool skips controls whose label looks destructive (delete, pay, submit, upload, logout).
+Icon pixels are saved beside the .pen file. Open the .pen file in the Pencil app.
 `);
-  process.exit(0);
+  process.exit(argv.includes('--help') || argv.includes('-h') ? 0 : 1);
 }
 
-function get(name, fallback) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; }
-const URL_BASE = get('--url', 'https://kouyutong.shellingfordhams.workers.dev/');
-const limit = Number(get('--limit', '0'));
-const outFile = path.resolve(get('--out', 'artifacts/pencil/kouyutong-full-site.pen'));
+const URL_BASE = get('--url');
+const limit = Number(get('--limit', '30'));
+const maxDepth = Math.max(1, Number(get('--max-depth', '3')));
+const rootSelector = get('--root', 'body');
+const viewportSpec = get('--viewport', '1280x800');
+const actionsFile = get('--actions', '');
+const outFile = path.resolve(get('--out', 'artifacts/pencil/site.pen'));
 const assetDir = path.join(path.dirname(outFile), 'assets');
 const indexFile = path.join(path.dirname(outFile), 'state-index.json');
-
-const SAFE_FN = /^(tabGo|showView|openSettings|openInterpSite|v21Open(?:Coach|Unit|Asset|DirectChat|Report)|v21Start(?:Practice|Review)|v21FriendQR|v22Open(?:Dialogue|LearningDialogue)|v22Choose|v22OnboardPrev|v22NextDialogue|v24\w*|v23CloseChat|v23ToggleAsset|openFriendSession|openSession|openVocabBook|openLoginGate|gotoLogin|nativePickSheet|conGo|conSubGo|conTools|conBillsUserMenu|conBillsUserClose|lessonTab|openTrainRec|openModelDetail|pickSceneForTrain|openCapDetail|plansPane|billFilter|billMore|opsPage|admPage|devOpenConv|devDetail|devSearch|itpShowQR|itpSearch|itpSwapLang|toggleUpdateLog|toggleLangMore|lgMode|lgDemoToggle|opsSeg|setOpsDays|setOpsScope|setAdmPer|setAdmQty|setAdmScope|profToggle|toggleAux|pickOne|pickAva|vbPick|closeModal|closeSettings|closeSheet|closeSidebar|closeAdminModal)\s*\(/;
-const BLOCK = /(删除|移除|退出登录|注销|支付|付款|充值|购买|确认支付|发送|提交|保存|重置|清空|上传|拍照|摄像|录音|麦克风|授权|拨打|呼叫|转账|导出|导入|立即购买|开通会员|封禁)/;
-
-const ADMIN_ROUTES = [
-  ['wall', '数据监控大屏'], ['m-providers', '模型接入与协议'], ['m-routing', '模型路由规则配置'],
-  ['m-price', '模型计费规则'], ['models', '模型台账'], ['channels', '渠道'], ['routes', '路由策略'],
-  ['p-basic', '基础产品配置'], ['p-billing', '计费规则配置'], ['packs', '套餐与兑换'],
-  ['lang-tree', '语言树配置'], ['bills', '用户账单管理'], ['ch-bills', '模型账单管理'],
-  ['margin', '毛利与对账'], ['stats', '用量统计'], ['alerts', '告警'], ['ai', 'AI 成本'],
-  ['raw', '数据明细'], ['pay-info', '支付信息管理'], ['pays', '支付账单管理'],
-  ['users', '会员基本信息'], ['workspaces', '工作空间'], ['funnel', '运营分析'],
-  ['domains', '入口域名'], ['cloud', '云服务'], ['report-margin', '毛利统计账单'], ['dev', '研发后台']
-];
+const BLOCK = /(delete|remove|logout|sign out|log out|pay|purchase|buy|checkout|submit|send|upload|reset|destroy|unsubscribe|password|密码|删除|移除|支付|付款|购买|提交|发送|上传|退出|注销)/i;
 
 let seq = 0;
 function nid() {
@@ -73,12 +65,6 @@ await fs.mkdir(path.dirname(outFile), { recursive: true });
 const browser = await chromium.launch({ headless: true });
 const shots = new Map();
 const states = [];
-
-function withUrl(extra) {
-  const u = new URL(URL_BASE);
-  for (const [k, v] of Object.entries(extra)) u.searchParams.set(k, v);
-  return u.toString();
-}
 
 async function shotElement(page, attr, hash) {
   if (shots.has(hash)) return shots.get(hash);
@@ -97,7 +83,7 @@ async function shotElement(page, attr, hash) {
 
 async function captureTree(page, meta) {
   const tree = await page.evaluate(() => {
-    const root = document.querySelector(window.__penRoot || '#phone-shell') || document.body;
+    const root = document.querySelector(window.__penRoot || 'body') || document.body;
     const rr = root.getBoundingClientRect();
     const skip = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'BR', 'NOSCRIPT', 'TEMPLATE']);
     function colorOf(c) {
@@ -264,7 +250,7 @@ async function captureTree(page, meta) {
         width: Math.max(4, Math.round(node.w - pl - pr)),
         height: Math.max(4, Math.round(node.h - pt - pb)),
         content: node.text, textGrowth: 'fixed-width-height',
-        fontFamily: 'PingFang SC', fontSize: Math.round(node.fontSize * 10) / 10,
+        fontFamily: 'Inter', fontSize: Math.round(node.fontSize * 10) / 10,
         fontWeight: String(node.fontWeight), lineHeight: Math.round(node.lineHeight * 100) / 100,
         textAlign: node.align, textAlignVertical: node.valign, fill: node.textColor || '#0F172A'
       };
@@ -290,41 +276,47 @@ async function captureTree(page, meta) {
 }
 
 async function fingerprint(page) {
-  return page.evaluate(() => {
-    const shell = document.querySelector(window.__penRoot || '#phone-shell') || document.body;
-    const text = (shell.innerText || '').replace(/\s+/g, ' ').slice(0, 900);
-    const views = [...document.querySelectorAll('.view.on, .am-pane.on')].map((e) => e.id || e.getAttribute('data-page') || '').join(',');
-    const overlays = ['modal-mask', 'sheet-mask', 'settings-drawer', 'sidebar', 'v22-dialogue-window', 'pg-admin-gate'].filter((id) => {
-      const el = document.getElementById(id);
+  return page.evaluate((sel) => {
+    const root = document.querySelector(sel) || document.body;
+    const visible = (el) => {
       if (!el) return false;
       const s = getComputedStyle(el);
       return s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity) > 0.05 && el.getBoundingClientRect().width > 8;
-    }).join(',');
-    return views + '|' + overlays + '|' + text;
-  });
+    };
+    const text = (root.innerText || '').replace(/\s+/g, ' ').slice(0, 900);
+    const dialogs = [...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].filter(visible).map((el) => el.id || el.getAttribute('aria-label') || el.tagName).join(',');
+    return location.pathname + location.hash + '|' + dialogs + '|' + text;
+  }, rootSelector);
 }
 
 async function discover(page) {
   return page.evaluate((payload) => {
-    const { reSrc, blockSrc } = payload;
-    const re = new RegExp(reSrc);
+    const { sel, blockSrc } = payload;
     const block = new RegExp(blockSrc, 'i');
-    const root = document.querySelector(window.__penRoot || '#phone-shell') || document.body;
+    const root = document.querySelector(sel) || document.body;
     const out = [];
     const seen = new Set();
-    for (const el of root.querySelectorAll('button,a,[role="button"],[role="tab"],[onclick]')) {
+    let n = 0;
+    for (const el of root.querySelectorAll('button,a,[role="button"],[role="tab"]')) {
       const s = getComputedStyle(el);
-      if (s.display === 'none' || s.visibility === 'hidden' || el.getBoundingClientRect().width < 2) continue;
+      if (s.display === 'none' || s.visibility === 'hidden' || el.disabled) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      const label = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 48);
+      const href = el.getAttribute('href') || '';
       const code = el.getAttribute('onclick') || '';
-      const label = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || code).trim().replace(/\s+/g, ' ').slice(0, 40);
-      if (block.test(label) || block.test(code)) continue;
-      if (!re.test(code)) continue;
-      if (seen.has(code)) continue;
-      seen.add(code);
-      out.push({ code, label });
+      if (block.test(label) || block.test(code) || block.test(href)) continue;
+      if (el.tagName === 'A' && href && !href.startsWith('#') && !href.startsWith('/') && !href.startsWith(location.origin)) continue;
+      if (el.tagName === 'A' && /^(mailto:|tel:|javascript:)/i.test(href)) continue;
+      const key = (code || href || label) + '|' + Math.round(r.x) + ',' + Math.round(r.y);
+      if (!label || seen.has(key)) continue;
+      seen.add(key);
+      const id = 'penact' + (++n);
+      el.setAttribute('data-pen-act', id);
+      out.push({ selector: '[data-pen-act="' + id + '"]', label });
     }
-    return out.slice(0, 40);
-  }, { reSrc: SAFE_FN.source, blockSrc: BLOCK.source });
+    return out.slice(0, 30);
+  }, { sel: rootSelector, blockSrc: BLOCK.source });
 }
 
 async function runCode(page, code) {
@@ -335,7 +327,7 @@ async function runCode(page, code) {
 }
 
 const seenFp = new Set();
-const seenCode = new Set();
+const seenKey = new Set();
 
 async function accept(page, meta) {
   const fp = await fingerprint(page);
@@ -361,195 +353,65 @@ async function gotoRetry(page, url) {
   throw last;
 }
 
-async function phonePass(logged) {
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 980 },
-    deviceScaleFactor: 1,
-    locale: 'zh-CN'
-  });
+function screenMeta(label, detail) {
+  let host = 'page';
+  try { host = new URL(URL_BASE).host; } catch {}
+  return { id: label, name: label, group: host, detail, radius: 0, canvas: '#F4F6F8' };
+}
+
+async function crawl() {
+  const [vw, vh] = viewportSpec.split('x').map((n) => Number(n));
+  if (!vw || !vh) throw new Error('--viewport must look like 1280x800');
+  const context = await browser.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
-  await page.addInitScript(() => { window.__penRoot = '#phone-shell'; });
-  console.log(logged ? '\nLogged-in phone screens' : '\nLogged-out phone screens');
-  await gotoRetry(page, withUrl({ demo: '1' }));
-  await page.waitForTimeout(1200);
-  if (logged) {
-    const ok = await page.evaluate(() => new Promise((resolve) => {
-      try { acctTestQuick(); } catch (e) { resolve(false); return; }
-      const t = setInterval(() => {
-        try { if (typeof isLogged === 'function' && isLogged()) { clearInterval(t); resolve(true); } } catch (e) {}
-      }, 200);
-      setTimeout(() => { clearInterval(t); resolve(false); }, 8000);
-    }));
-    console.log('  demo login:', ok);
-    await page.waitForTimeout(900);
-  }
-  const prefix = logged ? '登录后' : '未登录';
-  await accept(page, { id: prefix + '-初始', name: `${prefix} / 初始首页`, group: prefix, detail: '打开线上 H5', radius: 48, canvas: '#0B1220' });
-  const queue = [];
-  for (const n of await discover(page)) queue.push({ code: n.code, label: n.label || n.code.slice(0, 24), depth: 1 });
-  console.log(`  queued ${queue.length} entries from the first screen`);
-  while (queue.length && (limit === 0 || states.length < limit)) {
-    const item = queue.shift();
-    if (seenCode.has(prefix + item.code)) continue;
-    seenCode.add(prefix + item.code);
-    try {
-      await runCode(page, item.code);
-      await page.waitForTimeout(550);
-    } catch (e) {
-      console.log('  action failed', item.code, String(e).slice(0, 140));
-      continue;
-    }
-    const added = await accept(page, {
-      id: prefix + '-' + item.label,
-      name: `${prefix} / ${item.label}`,
-      group: prefix,
-      detail: item.code,
-      radius: 48,
-      canvas: '#0B1220'
-    });
-    if (added) {
-      const scrolled = await page.evaluate(() => {
-        const root = document.querySelector('#phone-shell');
-        if (!root) return false;
-        let best = null; let bestDelta = 120;
-        for (const el of root.querySelectorAll('*')) {
-          const s = getComputedStyle(el);
-          if (s.overflowY !== 'auto' && s.overflowY !== 'scroll') continue;
-          const delta = el.scrollHeight - el.clientHeight;
-          if (delta > bestDelta) { best = el; bestDelta = delta; }
-        }
-        if (!best) return false;
-        best.scrollTop = best.scrollHeight;
-        best.setAttribute('data-pen-scrolled', '1');
-        return true;
-      });
-      if (scrolled) {
-        await page.waitForTimeout(250);
-        await accept(page, {
-          id: prefix + '-' + item.label + '-bottom',
-          name: `${prefix} / ${item.label} / 下半屏`,
-          group: prefix,
-          detail: item.code + ' · scroll bottom',
-          radius: 48,
-          canvas: '#0B1220'
-        });
-        await page.evaluate(() => {
-          const el = document.querySelector('[data-pen-scrolled]');
-          if (el) { el.scrollTop = 0; el.removeAttribute('data-pen-scrolled'); }
-        });
+  await page.addInitScript((sel) => { window.__penRoot = sel; }, rootSelector);
+  console.log(`Opening ${URL_BASE}`);
+  await gotoRetry(page, URL_BASE);
+  await page.waitForTimeout(800);
+  if (actionsFile) {
+    const actions = JSON.parse(await fs.readFile(path.resolve(actionsFile), 'utf8'));
+    for (const step of actions) {
+      if (limit > 0 && states.length >= limit) break;
+      try {
+        await runCode(page, step.code);
+        await page.waitForTimeout(500);
+        await accept(page, screenMeta(step.label || 'action', step.code));
+      } catch (e) {
+        console.log('  action failed', step.label || step.code, String(e).split('\n')[0]);
       }
     }
+  }
+  await accept(page, screenMeta('Start', URL_BASE));
+  const queue = [];
+  for (const item of await discover(page)) queue.push({ ...item, depth: 1 });
+  console.log(`  queued ${queue.length} controls`);
+  while (queue.length && (limit === 0 || states.length < limit)) {
+    const item = queue.shift();
+    const key = item.selector + '|' + item.label;
+    if (seenKey.has(key)) continue;
+    seenKey.add(key);
+    try {
+      await page.locator(item.selector).first().click({ timeout: 4000 });
+      await page.waitForTimeout(450);
+    } catch (e) {
+      console.log('  click failed', item.label, String(e).split('\n')[0]);
+      continue;
+    }
+    const added = await accept(page, screenMeta(item.label, item.label));
     if (!added) continue;
-    if (item.depth >= 4) continue;
-    const next = await discover(page);
-    for (const n of next) {
-      if (seenCode.has(prefix + n.code)) continue;
-      queue.push({ code: n.code, label: n.label || n.code.slice(0, 24), depth: item.depth + 1 });
+    if (item.depth >= maxDepth) continue;
+    for (const next of await discover(page)) {
+      if (seenKey.has(next.selector + '|' + next.label)) continue;
+      queue.push({ ...next, depth: item.depth + 1 });
     }
-    if (queue.length > 400) queue.length = 400;
-  }
-  await context.close();
-}
-
-async function adminPass() {
-  if (limit > 0 && states.length >= limit) return;
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: 'zh-CN' });
-  const page = await context.newPage();
-  page.setDefaultTimeout(20000);
-  await page.addInitScript(() => { window.__penRoot = 'body'; });
-  console.log('\nAdmin console');
-  await gotoRetry(page, withUrl({ admin: '1', demo: '1' }));
-  await page.waitForTimeout(1000);
-  await accept(page, { id: 'admin-gate', name: '运营后台 / 管理员登录', group: '运营后台', detail: '?admin=1', radius: 0, canvas: '#F3F5FA' });
-  const ok = await page.evaluate(async () => {
-    try {
-      const j = await acctApi('/acct/login', 'POST', { phone: '123', pass: '123' });
-      if (!j || !j.ok) return false;
-      AS.token = j.token; AS.me = j.account; asSave();
-      const g = document.getElementById('pg-admin-gate'); if (g) g.remove();
-      openAdminInline();
-      return true;
-    } catch (e) { return false; }
-  });
-  console.log('  admin enter:', ok);
-  await page.waitForTimeout(900);
-  for (const [route, label] of ADMIN_ROUTES) {
-    if (limit > 0 && states.length >= limit) break;
-    try {
-      await page.evaluate((r) => { conGo(r, true); }, route);
-      await page.waitForTimeout(700);
-    } catch (e) {
-      console.log('  route failed', route, String(e).slice(0, 120));
-      continue;
-    }
-    await page.evaluate(() => { window.__penRoot = '#admin-modal .am-panel, #admin-modal, body'; });
-    // pick the first matching root that is visible
-    await page.evaluate(() => {
-      const list = ['#admin-modal .am-panel', '#admin-modal', 'body'];
-      window.__penRoot = list.find((s) => {
-        const el = document.querySelector(s);
-        if (!el) return false;
-        const st = getComputedStyle(el);
-        const r = el.getBoundingClientRect();
-        return st.display !== 'none' && r.width > 80 && r.height > 80;
-      }) || 'body';
-    });
-    await accept(page, { id: 'admin-' + route, name: `运营后台 / ${label}`, group: '运营后台', detail: `conGo('${route}')`, radius: 0, canvas: '#F3F5FA' });
-  }
-  await context.close();
-}
-
-const PRIMARY = [
-  ["tabGo('home')", '首页'],
-  ["tabGo('study')", '学习'],
-  ["tabGo('photo')", '拍照'],
-  ["tabGo('friends')", '好友'],
-  ["tabGo('profile')", '我的'],
-  ["tabGo('memory')", '学习数据'],
-  ["tabGo('plans')", '套餐'],
-  ["plansPane('bill')", '账单'],
-  ["tabGo('chat')", '会话'],
-  ["openSettings()", '设置'],
-  ["try{closeSettings()}catch(e){};try{closeSidebar()}catch(e){};openSidebar()", '历史会话'],
-  ["closeSidebar();openInterpSite()", '同声传译']
-];
-
-async function primaryPass() {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 980 }, deviceScaleFactor: 1, locale: 'zh-CN' });
-  const page = await context.newPage();
-  page.setDefaultTimeout(20000);
-  await page.addInitScript(() => { window.__penRoot = '#phone-shell'; });
-  await gotoRetry(page, withUrl({ demo: '1' }));
-  await page.waitForTimeout(1000);
-  const ok = await page.evaluate(() => new Promise((resolve) => {
-    try { acctTestQuick(); } catch (e) { resolve(false); return; }
-    const t = setInterval(() => { try { if (typeof isLogged === 'function' && isLogged()) { clearInterval(t); resolve(true); } } catch (e) {} }, 200);
-    setTimeout(() => { clearInterval(t); resolve(false); }, 8000);
-  }));
-  console.log('  primary login:', ok);
-  await page.waitForTimeout(700);
-  for (const [code, label] of PRIMARY) {
-    if (process.env.PEN_ONLY && label !== process.env.PEN_ONLY) continue;
-    try {
-      await runCode(page, code);
-      await page.waitForTimeout(700);
-    } catch (e) {
-      console.log('  primary failed', label, String(e).split('\n')[0]);
-      continue;
-    }
-    await accept(page, { id: '主页面-' + label, name: `主页面 / ${label}`, group: '主页面', detail: code, radius: 48, canvas: '#0B1220' });
+    if (queue.length > 300) queue.length = 300;
   }
   await context.close();
 }
 
 try {
-  if (argv.includes('--primary')) await primaryPass();
-  else {
-    await phonePass(false);
-    await phonePass(true);
-    await adminPass();
-  }
+  await crawl();
 } finally {
   await browser.close().catch(() => {});
   if (states.length) await writeDocument();
@@ -563,7 +425,7 @@ const rowMax = 3600;
 let lastGroup = '';
 const children = [{
   type: 'text', id: nid(), name: '标题', x: 80, y: 48,
-  content: '口语通 H5 全站原型', fontFamily: 'PingFang SC', fontSize: 40, fontWeight: '700',
+  content: 'H5 screens', fontFamily: 'Inter', fontSize: 40, fontWeight: '700',
   fill: '#0F172A', textGrowth: 'auto'
 }];
 const index = [];
@@ -572,7 +434,7 @@ for (const item of states) {
     if (x !== 80) { y += rowH + 160; x = 80; rowH = 0; }
     children.push({
       type: 'text', id: nid(), name: item.meta.group, x, y, content: item.meta.group,
-      fontFamily: 'PingFang SC', fontSize: 28, fontWeight: '700', fill: '#334155', textGrowth: 'auto'
+      fontFamily: 'Inter', fontSize: 28, fontWeight: '700', fill: '#334155', textGrowth: 'auto'
     });
     y += 56;
     lastGroup = item.meta.group;
@@ -584,7 +446,7 @@ for (const item of states) {
   children.push({
     type: 'text', id: nid(), name: '标注 ' + item.meta.name,
     x, y: y - 28, content: item.meta.name,
-    fontFamily: 'PingFang SC', fontSize: 14, fontWeight: '600', fill: '#64748B', textGrowth: 'auto'
+    fontFamily: 'Inter', fontSize: 14, fontWeight: '600', fill: '#64748B', textGrowth: 'auto'
   });
   children.push(item.frame);
   index.push({ name: item.meta.name, group: item.meta.group, layers: item.meta.nodes, width: item.meta.width, height: item.meta.height });

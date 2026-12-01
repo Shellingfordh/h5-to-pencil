@@ -1,83 +1,62 @@
-# kouyutong-h5-to-pencil
+# h5-to-pencil
 
 [中文说明](README.zh-CN.md)
 
-Capture the live [Kouyutong](https://kouyutong.shellingfordhams.workers.dev/) H5 and write a native Pencil `.pen` file. Each screen is editable frames and text, rebuilt from the visible DOM, computed styles, and icon screenshots. It is not a full-page screenshot pasted onto the canvas.
+Open a web page and write a native [Pencil](https://pen.dev) `.pen` file. Each screen is editable frames and text, rebuilt from the visible boxes, computed styles, and small icon images. The tool does not paste a full-page screenshot onto the canvas.
 
-Pencil CLI login is not required to generate the file. Open the result in the Pencil desktop app.
+You do not need to log in to the Pencil CLI. Open the `.pen` file in the Pencil app.
 
-## Run it
+## Run
 
-Requirements: Node.js 22+, macOS or Linux, network access to the H5.
+Node.js 22 or newer.
 
 ```bash
-git clone https://github.com/Shellingfordh/kouyutong-h5-to-pencil.git
-cd kouyutong-h5-to-pencil
+git clone https://github.com/Shellingfordh/h5-to-pencil.git
+cd h5-to-pencil
 chmod +x run.sh
-./run.sh --help
+./run.sh --url https://example.com
 ```
 
-Full site (logged-out flows, logged-in flows, and the admin console). This takes several minutes.
+`./run.sh` installs dependencies and Chromium on the first run.
 
 ```bash
-./run.sh
+./run.sh --url https://example.com --root "#app" --viewport 390x844 --limit 8
+./run.sh --url https://example.com --actions ./actions.json --append
 ```
 
-Main tabs only: home, study, photo, friends, profile, memory, plans, bills, chat, settings, history, interpretation.
+Or, after `npm install` and `npx playwright install chromium`:
 
 ```bash
-./run.sh --primary
-```
-
-Smoke test, four screens:
-
-```bash
-./run.sh --limit 4 --out artifacts/pencil/smoke.pen
-```
-
-Add another pass under the screens already in the file:
-
-```bash
-./run.sh --primary --append
-```
-
-The same commands work through npm after `npm install` and `npx playwright install chromium`:
-
-```bash
-npm run full
-npm run primary
+npm start -- --url https://example.com
 ```
 
 ## Output
 
 | Path | What it is |
 | --- | --- |
-| `artifacts/pencil/kouyutong-full-site.pen` | Pencil document. Open this in Pencil. |
+| `artifacts/pencil/site.pen` | Pencil document |
 | `artifacts/pencil/state-index.json` | Screen names, sizes, and layer counts |
-| `artifacts/pencil/assets/` | Icon PNGs referenced by the `.pen` file. Keep this folder next to the `.pen` file. |
+| `artifacts/pencil/assets/` | Icon images referenced by the `.pen` file. Keep this folder next to the file. |
 
-Default page: `https://kouyutong.shellingfordhams.workers.dev/`. Override with `--url`.
+## How far it clicks
 
-Logged-in screens use the public demo account built into the H5 (`acctTestQuick`, phone `123`). The script does not send messages, pay, delete, upload, or open the camera or microphone.
+From the loaded page it follows visible buttons, tabs, and same-site links, up to `--max-depth` (default 3) and `--limit` screens (default 30). Controls whose label looks destructive are skipped: delete, pay, submit, send, upload, logout, and the same ideas in Chinese.
 
-## What is included
+Optional `actions.json` runs your own page script between the first load and the crawl. See `actions.example.json`. That file stays on your machine; do not commit private steps.
 
-- Phone frame at the design size 406×862
-- Primary tabs and the secondary states the page exposes through safe navigation handlers
-- Admin console pages opened with `?admin=1` after the demo admin login
-- One extra “bottom of the scroll” screen when a phone page actually scrolls
-
-Web clicks are not turned into Pencil prototype links. `state-index.json` records which screen was captured so links can be added later in Pencil.
+Clicks are not turned into Pencil prototype links. The index lists the screens so you can connect them in Pencil.
 
 ## Options
 
 ```text
---url <href>     Page to open
---out <file.pen> Output file (default artifacts/pencil/kouyutong-full-site.pen)
---limit <n>      Stop after n screens (0 = no limit)
---primary        Named primary pages only
---append         Append to an existing --out file
-PEN_ONLY=<label> With --primary, capture one Chinese screen label
+--url         Page to open. Required.
+--out         Output .pen. Default: artifacts/pencil/site.pen
+--root        CSS selector to capture. Default: body
+--viewport    WidthxHeight. Default: 1280x800
+--limit N     Max screens. 0 means no limit. Default: 30
+--max-depth N Click depth. Default: 3
+--actions     JSON file of { "code", "label" } steps
+--append      Keep screens already in --out
 ```
 
 ## License

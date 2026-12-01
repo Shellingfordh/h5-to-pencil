@@ -1,15 +1,13 @@
 {
-  "name": "kouyutong-h5-to-pencil",
+  "name": "h5-to-pencil",
   "version": "1.0.0",
-  "description": "Capture the Kouyutong H5 into editable Pencil .pen frames",
+  "description": "Capture a live web page into editable Pencil .pen frames",
   "type": "module",
   "bin": {
-    "kouyutong-pen": "./build-pen.mjs"
+    "h5-to-pencil": "./build-pen.mjs"
   },
   "scripts": {
     "start": "node build-pen.mjs",
-    "full": "node build-pen.mjs",
-    "primary": "node build-pen.mjs --primary",
     "help": "node build-pen.mjs --help"
   },
   "engines": {

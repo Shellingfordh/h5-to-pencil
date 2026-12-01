@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Capture the Kouyutong H5 into an editable Pencil .pen file.
-# 把口语通 H5 采集成可编辑的 Pencil .pen。
+# Capture a live web page into an editable Pencil .pen file.
+# 把网页采集成可编辑的 Pencil .pen。
 set -euo pipefail
 cd "$(dirname "$0")"
 
