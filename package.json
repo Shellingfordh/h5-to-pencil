@@ -1,0 +1,22 @@
+{
+  "name": "kouyutong-h5-to-pencil",
+  "version": "1.0.0",
+  "description": "Capture the Kouyutong H5 into editable Pencil .pen frames",
+  "type": "module",
+  "bin": {
+    "kouyutong-pen": "./build-pen.mjs"
+  },
+  "scripts": {
+    "start": "node build-pen.mjs",
+    "full": "node build-pen.mjs",
+    "primary": "node build-pen.mjs --primary",
+    "help": "node build-pen.mjs --help"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "playwright": "^1.56.1"
+  }
+}

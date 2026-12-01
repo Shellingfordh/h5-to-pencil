@@ -1,0 +1,5 @@
+node_modules/
+artifacts/
+*.pen
+.DS_Store
+npm-debug.log*
