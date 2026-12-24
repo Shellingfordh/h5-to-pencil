@@ -61,4 +61,4 @@ Clicks are not turned into Pencil prototype links. The index lists the screens s
 
 ## License
 
-Apache-2.0
+GPL-3.0-only
