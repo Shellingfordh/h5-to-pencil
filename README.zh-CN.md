@@ -63,4 +63,4 @@ npm start -- --url https://example.com
 
 ## 许可证
 
-Apache-2.0
+GPL-3.0-only
